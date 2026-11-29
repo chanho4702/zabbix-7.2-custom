@@ -62,6 +62,27 @@
 	border: 1px solid #dfe4e7;
 }
 
+/*
+ * 다크 테마. 그래프의 글자/눈금 색은 코어(CSvgGraph)가 사용자 테마에 맞춰 밝은 색으로 그리므로
+ * 칸 바탕이 흰색이면 글자가 안 보인다. 바탕/테두리를 코어 대시보드 위젯 칸(.dashboard-grid-widget-contents)과 같게 한다.
+ * html[theme="..."] : 코어가 <html> 태그에 사용자 테마 이름을 넣는다. (CHtmlPageHeader)
+ * blue-theme, hc-light 는 위의 흰 바탕 그대로 쓴다.
+ */
+html[theme="dark-theme"] .dm-pt-graph {
+	background-color: #2b2b2b;
+	border-color: #303030;
+}
+
+html[theme="hc-dark"] .dm-pt-graph {
+	background-color: #000000;
+	border-color: #444444;
+}
+
+html[theme="dark-theme"] .dm-pt-swatch,
+html[theme="hc-dark"] .dm-pt-swatch {
+	border-color: #4f4f4f;
+}
+
 /* 말풍선용으로 붙인 대시보드 칸 이름의 위치 지정(position: absolute 등)을 끈다. */
 .dm-pt-graph .dashboard-grid-widget-container {
 	position: static;
