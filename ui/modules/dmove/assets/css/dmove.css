@@ -160,3 +160,32 @@ html[theme="hc-dark"] .dm-pt-swatch {
 .dm-pt-ds-add {
 	margin: 5px 0 0 44px;
 }
+
+/*
+ * 로고 크기. (ui/local/conf/brand.conf.php 로 로고 이미지를 바꿨을 때만 적용된다)
+ * 코어는 바꾼 로고 이미지를 원래 크기 그대로 보여 준다. 크기를 바꾸려면 아래 width 숫자만 고친다.
+ *   width  : 가로 픽셀. 세로는 height: auto 라서 비율대로 따라간다.
+ *   세로를 정하고 싶으면 width 를 auto 로, height 를 숫자로 바꾼다.
+ *   max-width: 100% : 너무 크게 써도 로그인 상자 / 사이드바 밖으로 넘치지 않게 한다.
+ * 적용 확인: Ctrl+F5 (CSS 캐시)
+ */
+
+/* 로그인 화면 로고 (코어 기본 114 x 30) */
+.signin-logo img.zabbix-logo {
+	width: 114px;
+	height: auto;
+	max-width: 100%;
+}
+
+/* 사이드바 왼쪽 위 로고 (코어 기본 91 x 24) */
+.sidebar .logo img.zabbix-logo-sidebar {
+	width: 91px;
+	height: auto;
+	max-width: 100%;
+}
+
+/* 사이드바를 접었을 때 로고 (코어 기본 24 x 24) */
+.sidebar .logo img.zabbix-logo-sidebar-compact {
+	width: 24px;
+	height: auto;
+}
