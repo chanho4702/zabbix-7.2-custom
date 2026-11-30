@@ -67,6 +67,8 @@ use Modules\DMove\Includes\ServerUsageService;
  * 스크립트 파일은 views/js/ 아래에 두고, 그 폴더를 기준으로 한 경로를 적는다.
  */
 $this->includeJsFile('reports/serverusage.list.js.php');
+// class.calendar.js : 코어 스크립트. 날짜 입력칸(CDateSelector) 옆 달력 버튼을 동작시킨다. 없으면 버튼을 눌러도 아무 일도 없다.
+$this->addJsFile('class.calendar.js');
 
 // ── 1) 필터 영역 ────────────────────────────────────────────────────────────
 
