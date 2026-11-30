@@ -41,11 +41,7 @@
  */
 
 return [
-	// 테이블이 들어 있는 스키마 이름. 비워 두면 ITSM 미연동.
-	// TODO(고객환경): 5버전 소스에서 'eaonl' 로 읽었지만 글자가 확실하지 않다. 7버전 DB 에서 실제 스키마 이름을 확인한다.
-	//   확인 쿼리: SELECT table_schema FROM information_schema.tables WHERE table_name = 'itsm_info';
-	//   이름이 틀리면 테이블을 찾지 못해 "ITSM 미연동"으로 동작한다. (오류는 나지 않는다)
-	'schema' => 'eaonl',
+	'schema' => '',
 	// 테이블 이름. 비워 두면 ITSM 미연동.
-	'table' => 'itsm_info'
+	'table' => ''
 ];
