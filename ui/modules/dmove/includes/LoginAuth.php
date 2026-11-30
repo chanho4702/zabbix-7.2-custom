@@ -23,6 +23,7 @@
  * ── 5버전에서 고친 것 (2026-11-25 사용자 결정) ──
  *   1) 인증서 확인: 5버전은 인증 서버의 HTTPS 인증서를 확인하지 않았다(CURLOPT_SSL_VERIFYPEER false).
  *      여기서는 확인한다. 사내 인증서면 설정의 'ca_file' 에 인증서 파일 경로를 넣는다.
+ *      인증서 파일을 구할 수 없으면 설정 'ssl_verify' => false 로 5버전처럼 확인을 끈다. (2026-11-30 사용자 결정)
  *   2) 로그: 5버전은 OTP 번호까지 로그 파일에 남겼다. 여기서는 아이디, 접속 IP, 응답 결과만 남긴다.
  *   3) 비밀번호 다시 보내기: 5버전은 MPASS 대기 중 브라우저가 비밀번호를 5초마다, 그리고 승인 뒤 한 번 더 보냈다.
  *      여기서는 처음 한 번만 받는다. 비밀번호가 맞으면 세션을 "확인 필요" 상태로 만들어 두고(코어 2단계 인증과 같은 방식.
@@ -72,6 +73,7 @@ class LoginAuth {
 			'otp_url' => '',			// 5버전 OTP_MYPASS_URL
 			'mpass_auth_url' => '',		// 5버전 MPASS_AUTH_URL
 			'mpass_conf_url' => '',		// 5버전 MPASS_AUTH_CONF_URL
+			'ssl_verify' => true,		// 인증 서버 HTTPS 인증서 확인. false = 5버전처럼 확인 안 함
 			'ca_file' => '',			// 인증 서버 인증서(사내 인증서일 때). 비우면 서버 기본 인증서 목록
 			'connect_timeout' => 5,		// 초
 			'timeout' => 10,			// 초
@@ -82,6 +84,7 @@ class LoginAuth {
 		];
 
 		self::$config['enabled'] = (bool) self::$config['enabled'];
+		self::$config['ssl_verify'] = (bool) self::$config['ssl_verify'];
 
 		return self::$config;
 	}
@@ -355,6 +358,7 @@ class LoginAuth {
 	 * 인증 서버에 POST 하고 응답 글자(앞뒤 공백 제거)를 돌려준다. 실패하면 null.
 	 *   - 주소가 비었거나 연결/응답이 안 되면 null → 부르는 쪽에서 실패(로그인 막음)로 처리한다.
 	 *   - HTTPS 인증서를 확인한다. (5버전은 확인하지 않았다)
+	 *     설정 'ssl_verify' => false 면 5버전과 똑같이 CURLOPT_SSL_VERIFYPEER 만 false 로 둔다.
 	 */
 	private static function post(string $url, array $fields): ?string {
 		if ($url === '' || !function_exists('curl_init')) {
@@ -370,13 +374,20 @@ class LoginAuth {
 			CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded'],
 			CURLOPT_POSTFIELDS => http_build_query($fields),
 			CURLOPT_RETURNTRANSFER => true,
-			CURLOPT_SSL_VERIFYPEER => true,
-			CURLOPT_SSL_VERIFYHOST => 2,
 			CURLOPT_CONNECTTIMEOUT => (int) $config['connect_timeout'],
 			CURLOPT_TIMEOUT => (int) $config['timeout']
 		]);
 
-		if ($config['ca_file'] !== '') {
+		if (!$config['ssl_verify']) {
+			// 5버전과 같은 설정. 인증서가 진짜인지 확인하지 않는다. (사내 자체 인증서라 확인에 실패할 때)
+			curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+		}
+		else {
+			curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+			curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+		}
+
+		if ($config['ssl_verify'] && $config['ca_file'] !== '') {
 			curl_setopt($ch, CURLOPT_CAINFO, $config['ca_file']);
 		}
 

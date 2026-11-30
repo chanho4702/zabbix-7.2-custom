@@ -22,7 +22,10 @@ return [
 	'mpass_auth_url' => '',		// MPASS_AUTH_URL       간편인증 요청/취소 주소
 	'mpass_conf_url' => '',		// MPASS_AUTH_CONF_URL  간편인증 결과 주소
 
-	// 인증 서버의 HTTPS 인증서를 확인한다. 사내 인증서라 확인에 실패하면 그 인증서(PEM) 파일 경로를 넣는다.
+	// 인증 서버의 HTTPS 인증서를 확인한다. 사내 인증서라 확인에 실패하면 그 인증서(PEM) 파일 경로를 ca_file 에 넣는다.
+	// 인증서 파일을 구할 수 없으면 ssl_verify 를 false 로 둔다. 5버전과 같이 확인하지 않는다. (ca_file 은 무시)
+	// 주의: 확인에 실패하면 OTP/MPASS 가 모두 실패해 아무도 로그인할 수 없다. 켜기 전에 7버전 서버에서 curl -v <주소> 로 확인한다.
+	'ssl_verify' => true,
 	'ca_file' => '',
 
 	'connect_timeout' => 5,		// 인증 서버 연결 제한 시간(초)
