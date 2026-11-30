@@ -191,6 +191,8 @@ class UsageExportService {
 
 		$hosts = API::Host()->get($host_options + [
 			'output' => ['hostid', 'name'],
+			// 비활성(모니터링 안 함) 호스트는 뺀다. HOST_STATUS_MONITORED = 0 = 활성. (2026-11-30 사용자 요청)
+			'filter' => ['status' => HOST_STATUS_MONITORED],
 			'preservekeys' => true
 		]);
 
