@@ -125,5 +125,9 @@ if ($dmove_login !== null) {
 	echo $dmove_login['script'];
 }
 // DMOVE-PATCH END
+// DMOVE-PATCH BEGIN: 로그인 전에는 모듈이 로드되지 않아 dmove.css 가 없다. 로고 크기 규칙을 쓰려고 직접 붙인다. (?v= 는 파일을 고치면 캐시 무시)
+echo '<link rel="stylesheet" href="modules/dmove/assets/css/dmove.css?v='
+	.@filemtime(__DIR__.'/../../modules/dmove/assets/css/dmove.css').'">';
+// DMOVE-PATCH END
 ?>
 </body>

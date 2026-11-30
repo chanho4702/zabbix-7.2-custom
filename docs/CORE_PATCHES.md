@@ -58,7 +58,7 @@ if (hasRequest('enter') && CWebUser::login(getRequest('name', ZBX_GUEST_USER), g
 // DMOVE-PATCH END
 ```
 
-### 1.2 `ui/include/views/general.login.php` (5곳)
+### 1.2 `ui/include/views/general.login.php` (6곳)
 
 (가) `$error = null;` 바로 아래:
 
@@ -109,6 +109,17 @@ if ($dmove_login !== null) {
 }
 // DMOVE-PATCH END
 ```
+
+(바) (마) 바로 아래, `?>` 앞 (2026-11-30 추가, 로고 크기용. OTP 를 안 써도 넣는다):
+
+```php
+// DMOVE-PATCH BEGIN: 로그인 전에는 모듈이 로드되지 않아 dmove.css 가 없다. 로고 크기 규칙을 쓰려고 직접 붙인다. (?v= 는 파일을 고치면 캐시 무시)
+echo '<link rel="stylesheet" href="modules/dmove/assets/css/dmove.css?v='
+	.@filemtime(__DIR__.'/../../modules/dmove/assets/css/dmove.css').'">';
+// DMOVE-PATCH END
+```
+
+이유: 로그인 화면은 게스트 권한으로 만들어지고, 게스트 역할에는 모듈 접근 권한이 없어 코어가 모듈 CSS 를 넣지 않는다 (`ZBase::initModuleManager`). 그래서 `dmove.css` 의 로그인 로고 크기(`.signin-logo img.zabbix-logo`)가 로그인 화면에서는 적용되지 않았다. 로그인한 뒤의 사이드바 로고는 이 줄 없이도 적용된다.
 
 ### 1.3 넣은 뒤 확인 (고객 서버)
 
