@@ -21,7 +21,8 @@
  * ── 5버전과 달라진 점 ──
  *   - 서버마다 쿼리하지 않고, 목록에 있는 서버의 최신 상태를 한 번에 읽는다.
  *   - 값을 쿼리 글자에 그대로 이어 붙이지 않고 zbx_dbstr() 로 감싼다. (SQL 인젝션 방지)
- *   - 표가 없을 때 화면을 여는 도중에 표를 만들지 않는다. 대신 sql/extends_agent.sql 을 둔다.
+ *   - 표가 없으면 5버전처럼 화면을 열 때 만든다. (2026-11-30 사용자 결정. 그 전에는 만들지 않고 sql 파일만 두었다)
+ *     DB 계정에 만들 권한이 없으면 화면에 안내가 나오고, 그때는 sql/extends_agent.sql 을 직접 실행한다.
  */
 
 namespace Modules\DMove\Includes;
@@ -220,18 +221,61 @@ class AgentStatusRepository {
 		$default_schema = ($DB['TYPE'] ?? '') === ZBX_DB_POSTGRESQL ? 'current_schema()' : 'DATABASE()';
 		$schema_condition = 'table_schema='.($schema !== '' ? zbx_dbstr($schema) : $default_schema);
 
+		$full_name = $schema !== '' ? $schema.'.'.$table : $table;
+
+		// 표가 없으면 5버전처럼 그 자리에서 만들고 다시 확인한다. 만들지 못하면(권한 없음 등) null.
+		if (!self::tableExists($schema_condition, $table)
+				&& (!self::createTable($full_name, $table) || !self::tableExists($schema_condition, $table))) {
+			return null;
+		}
+
+		$this->table = $full_name;
+
+		return $this->table;
+	}
+
+	/** information_schema 에 그 표가 있는가. */
+	private static function tableExists(string $schema_condition, string $table): bool {
 		$result = DBselect(
 			'SELECT 1 FROM information_schema.tables'.
 			' WHERE '.$schema_condition.
 				' AND table_name='.zbx_dbstr($table)
 		);
 
-		if ($result === false || DBfetch($result) === false) {
-			return null;
+		return $result !== false && DBfetch($result) !== false;
+	}
+
+	/**
+	 * 표를 만든다. (5버전 ...HostAgent.php 의 _hostAgent_createTable() 과 같은 열. sql/extends_agent.sql 과도 같다)
+	 * 5버전은 SW 인벤토리 화면을 열 때 표가 없으면 만들었다. 7버전도 같은 때(이 클래스를 처음 쓸 때) 만든다.
+	 *   - IF NOT EXISTS : 두 사람이 동시에 열어도 오류가 나지 않는다.
+	 *   - 색인(hostid, clock) 은 7버전에서 더했다. "서버별 가장 최근 기록" 조회가 빨라진다.
+	 *   - Zabbix DB 계정에 CREATE 권한이 없으면 실패한다. 그때는 화면에 sql/extends_agent.sql 을 실행하라는 안내가 나온다.
+	 *
+	 * @param string $full_name  "스키마.표" 또는 "표" (tableName() 이 글자를 검사한 값)
+	 * @param string $table      표 이름만 (색인 이름에 쓴다)
+	 */
+	private static function createTable(string $full_name, string $table): bool {
+		global $DB;
+		$is_postgresql = ($DB['TYPE'] ?? '') === ZBX_DB_POSTGRESQL;
+
+		$columns =
+			'hostid varchar(20) NOT NULL,'.
+			'agent integer NOT NULL,'.
+			'explanation varchar(2048) NOT NULL DEFAULT \'\','.
+			'clock integer NOT NULL,'.
+			'userid bigint NOT NULL,'.
+			'username varchar(255) NOT NULL DEFAULT \'\','.
+			'useralias varchar(255)';
+
+		if (!$is_postgresql) {
+			// MySQL 은 CREATE INDEX IF NOT EXISTS 가 없어 색인을 표와 함께 만든다.
+			return (bool) DBexecute(
+				'CREATE TABLE IF NOT EXISTS '.$full_name.' ('.$columns.',INDEX '.$table.'_1 (hostid,clock))'
+			);
 		}
 
-		$this->table = $schema !== '' ? $schema.'.'.$table : $table;
-
-		return $this->table;
+		return DBexecute('CREATE TABLE IF NOT EXISTS '.$full_name.' ('.$columns.')')
+			&& DBexecute('CREATE INDEX IF NOT EXISTS '.$table.'_1 ON '.$full_name.' (hostid,clock)');
 	}
 }
