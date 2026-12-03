@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # Zabbix 7.0 / PostgreSQL. bash zbx_if_tim_user_cp.sh [--dry-run]
-# 두 스크립트를 같은 디렉터리에 배치한다. 필요 명령: bash, psql, curl, jq, flock.
-# DB: PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSFILE 또는 PGPASSWORD.
-# API: ZBX_API_URL, ZBX_API_TOKEN 또는 ZBX_API_USER / ZBX_API_PASSWORD.
-# 기존 /etc/zabbix/pgpw.enc와 /etc/zabbix/.key는 openssl로 읽는다. 사설 CA는 CURL_CA_BUNDLE로 지정.
-# 신규 계정: ZBX_INITIAL_PASSWORD (운영 비밀 설정에서 주입). 로그는 stdout/stderr.
-# 역할: ZBX_USER_ROLE_ID=1, ZBX_ADMIN_ROLE_ID=2, ZBX_SUPER_ROLE_ID=3.
-# 그룹: ZBX_ACTIVE_GROUP_ID=8, ZBX_DISABLED_GROUP_ID=12. usrgrps는 기존 그룹 전체를 교체한다.
-# 스키마: TIM_SCHEMA=imaonl, ZBX_DB_SCHEMA=zabbix (표준 public 배포는 public으로 설정).
+# 두 스크립트를 같은 디렉터리에 배치한다. 필요 명령: bash, psql, curl, jq, flock, openssl.
+# 환경변수 없이 `bash 이 파일`만으로 실행된다. 운영 값은 setup()의 "서버 설정" 블록에서 고친다.
+# 같은 이름의 환경변수가 있으면 그 값이 우선한다.
+# 비밀번호: DB와 API(Admin)는 5버전처럼 /etc/zabbix/pgpw.enc를 /etc/zabbix/.key로 복호화한다.
+# 신규 계정 초기 비밀번호는 서버 반입본의 ZBX_INITIAL_PASSWORD 줄에만 적는다 (저장소에는 비워 둔다).
+# 그룹 이동(usrgrps)은 기존 소속 그룹 전체를 지정 그룹 하나로 교체한다 (5버전과 같음).
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 
 log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S%z')" "$*" >&2; }
@@ -21,8 +19,9 @@ rpc() {
     local method=$1 response
     # 비밀번호가 포함될 수 있는 요청 본문은 표준입력으로만 전달한다.
     response=$(jq -c --arg method "$method" '{jsonrpc:"2.0",id:1,method:$method,params:.}' |
-        curl -fsS --connect-timeout 10 --max-time 45 -H @<(printf '%s\n' 'Content-Type: application/json-rpc'
-            if [[ -n $bearer ]]; then printf 'Authorization: Bearer %s\n' "$bearer"; fi) \
+        # 인증 헤더는 curl 설정 파일(-K)로 넘긴다: 명령줄에 남지 않고, 구버전 curl에서도 동작한다.
+        curl -fsS ${insecure:+-k} --connect-timeout 10 --max-time 45 -H 'Content-Type: application/json-rpc' \
+            -K <(if [[ -n $bearer ]]; then printf 'header = "Authorization: Bearer %s"\n' "$bearer"; fi) \
             --data-binary @- "$ZBX_API_URL") || return 1
     if ! jq -e '.jsonrpc=="2.0" and .id==1 and has("result") and (has("error")|not)' >/dev/null <<<"$response"; then
         log "$method 실패 $(jq -r '.error | [.code,.message,.data] | @tsv' <<<"$response")"
@@ -45,11 +44,21 @@ setup() {
     # 같은 설치 경로의 두 cron 작업을 직렬화한다.
     exec 9<"${BASH_SOURCE[0]}"
     flock -n 9 || { fail '다른 계정 배치가 실행 중입니다.'; return 1; }
+    # ---------------- 서버 설정 (환경변수가 없을 때 쓰는 값) ----------------
     : "${PGHOST:=10.221.36.30}" "${PGPORT:=25441}" "${PGUSER:=zabbix}" "${PGDATABASE:=zabbix}"
     : "${PGCONNECT_TIMEOUT:=10}" "${TIM_SCHEMA:=imaonl}" "${ZBX_DB_SCHEMA:=zabbix}"
     : "${ZBX_API_URL:=https://10.221.29.95/zabbix/api_jsonrpc.php}"
+    : "${ZBX_API_USER:=Admin}"            # API 로그인 계정. 비밀번호는 pgpw.enc (5버전과 같음)
+    : "${ZBX_API_TOKEN:=}"                # 값을 넣으면 로그인 대신 이 토큰을 쓴다 (선택)
+    : "${ZBX_API_INSECURE:=1}"            # 1 = 5버전(curl -k)처럼 HTTPS 인증서 확인 안 함, 0 = 확인
+    : "${ZBX_INITIAL_PASSWORD:=}"         # 신규 계정 초기 비밀번호(8자 이상). 서버 반입본에만 기입
     : "${ZBX_ACTIVE_GROUP_ID:=8}" "${ZBX_DISABLED_GROUP_ID:=12}"
-    export PGHOST PGPORT PGUSER PGDATABASE PGCONNECT_TIMEOUT
+    : "${ZBX_USER_ROLE_ID:=1}" "${ZBX_ADMIN_ROLE_ID:=2}" "${ZBX_SUPER_ROLE_ID:=3}"
+    # -----------------------------------------------------------------------
+    # jq가 env.* 로 읽으므로 export 한다 (비밀값을 명령줄 인자로 넘기지 않기 위해).
+    export PGHOST PGPORT PGUSER PGDATABASE PGCONNECT_TIMEOUT ZBX_API_USER ZBX_INITIAL_PASSWORD
+    insecure=''
+    if [[ $ZBX_API_INSECURE == 1 ]]; then insecure=1; fi
     psql_bin=${PSQL_BIN:-psql}
     if [[ -z ${PSQL_BIN:-} && -x /prod/postgres/bin/psql ]]; then psql_bin=/prod/postgres/bin/psql; fi
     if [[ -z ${PGPASSWORD:-} && -z ${PGPASSFILE:-} && ! -f ${HOME:-}/.pgpass && -f /etc/zabbix/pgpw.enc ]]; then
@@ -60,11 +69,11 @@ setup() {
     bearer=''
     version=$(rpc apiinfo.version <<<'{}' | jq -er .)
     [[ $version == 7.* ]] || { fail "Zabbix 7 API 버전을 확인하세요 ($version)."; return 1; }
-    if [[ -n ${ZBX_API_TOKEN:-} ]]; then
+    if [[ -n $ZBX_API_TOKEN ]]; then
         bearer=$ZBX_API_TOKEN
     else
         if [[ -z ${ZBX_API_PASSWORD:-} ]]; then ZBX_API_PASSWORD=$(decrypt /etc/zabbix/pgpw.enc); fi
-        bearer=$(ZBX_API_PASSWORD="$ZBX_API_PASSWORD" jq -n '{username:(env.ZBX_API_USER // "Admin"),password:env.ZBX_API_PASSWORD}' |
+        bearer=$(ZBX_API_PASSWORD="$ZBX_API_PASSWORD" jq -n '{username:env.ZBX_API_USER,password:env.ZBX_API_PASSWORD}' |
             rpc user.login | jq -er 'strings | select(length>0)')
         trap 'rpc user.logout <<<"[]" >/dev/null || log "API 로그아웃 실패"' EXIT
     fi
@@ -133,7 +142,7 @@ WHERE (:'phase'='account' AND t.complete_yn='N' AND t.user_state IN ('00','99'))
    OR (:'phase'='group' AND t.user_grant_yn IN ('Y','N')
        AND (t.complete_yn='N' AND t.user_state IN ('00','99')) IS NOT TRUE
        AND EXISTS (SELECT 1 FROM :"zbx".users u WHERE u.username=t.user_id))
-ORDER BY t.user_id;
+ORDER BY t.user_state, t.user_id;  -- 5버전처럼 생성(00)을 삭제(99)보다 먼저 처리
 SQL
 }
 
@@ -165,9 +174,9 @@ sync_account() {
     else
         auth=$(jq -r .auth <<<"$row")
         case "$auth" in
-            1) role=${ZBX_USER_ROLE_ID:-1} ;;
-            2) role=${ZBX_ADMIN_ROLE_ID:-2} ;;
-            3) role=${ZBX_SUPER_ROLE_ID:-3} ;;
+            1) role=$ZBX_USER_ROLE_ID ;;
+            2) role=$ZBX_ADMIN_ROLE_ID ;;
+            3) role=$ZBX_SUPER_ROLE_ID ;;
             *) fail "지원하지 않는 TIM user_auth 값 $auth"; return 1 ;;
         esac
         jq -n --arg r "$role" '{roleids:[$r],output:["type"]}' | rpc role.get |
@@ -183,7 +192,8 @@ sync_account() {
                 '.name==$n and .roleid==$r and [.usrgrps[].usrgrpid]==[$g]' >/dev/null <<<"$current" ||
                 { fail '동일 로그인명의 기존 계정과 생성 요청이 다릅니다.'; return 1; }
         elif (( ! dry_run )); then
-            : "${ZBX_INITIAL_PASSWORD:?신규 계정의 초기 비밀번호를 설정하세요}"
+            [[ -n $ZBX_INITIAL_PASSWORD ]] ||
+                { fail '스크립트 서버 설정의 ZBX_INITIAL_PASSWORD(초기 비밀번호)를 채우세요.'; return 1; }
             jq -n --arg u "$user" --arg n "$name" --arg r "$role" --arg g "$ZBX_ACTIVE_GROUP_ID" \
                 '{username:$u,name:$n,roleid:$r,passwd:env.ZBX_INITIAL_PASSWORD,usrgrps:[{usrgrpid:$g}]}' |
                 rpc user.create | jq -e '.userids | length==1 and (.[0]|test("^[1-9][0-9]*$"))' >/dev/null
