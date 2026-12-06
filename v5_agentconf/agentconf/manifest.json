@@ -1,0 +1,29 @@
+{
+	"manifest_version": 1.0,
+	"id": "agentconf",
+	"name": "에이전트 설정 일괄 변경",
+	"version": "1.0",
+	"namespace": "AgentConf",
+	"author": "dmove",
+	"description": "엑셀(Linux/AIX/Windows 시트) 업로드 → 전역 스크립트로 에이전트 설정 일괄 변경/확인/재시작 → 변경여부를 채운 엑셀 다운로드. 결과는 파일로 저장 (DB 테이블 없음).",
+	"actions": {
+		"agentconf.view": {
+			"class": "AgentConfView",
+			"view": "agentconf.view",
+			"layout": "layout.htmlpage"
+		},
+		"agentconf.upload": {
+			"class": "AgentConfUpload",
+			"layout": "layout.htmlpage"
+		},
+		"agentconf.exec": {
+			"class": "AgentConfExec",
+			"view": "agentconf.json",
+			"layout": "layout.json"
+		},
+		"agentconf.download": {
+			"class": "AgentConfDownload",
+			"layout": null
+		}
+	}
+}

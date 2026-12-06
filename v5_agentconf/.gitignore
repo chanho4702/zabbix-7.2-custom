@@ -1,0 +1,4 @@
+agentconf/data/*
+!agentconf/data/.gitkeep
+!agentconf/data/.htaccess
+dist/

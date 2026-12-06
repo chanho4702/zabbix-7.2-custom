@@ -1,0 +1,50 @@
+# 로컬 테스트용 Zabbix 5.0.2 (고객 5버전과 같은 버전). 운영에는 쓰지 않는다.
+#   docker compose up -d  →  http://127.0.0.1:18950  (Admin / zabbix)
+# agent1 : 원격 명령 허용, 가짜 설정 파일 /zabbix/conf/zabbix_agentd.conf (스크립트 테스트용)
+# agent2 : 원격 명령 꺼짐 (실패 사유 확인용)
+name: zbx50agentconf
+services:
+  db:
+    image: postgres:12-alpine
+    environment: {POSTGRES_USER: zabbix, POSTGRES_PASSWORD: zabbix, POSTGRES_DB: zabbix}
+  server:
+    image: zabbix/zabbix-server-pgsql:ubuntu-5.0.2
+    environment: {DB_SERVER_HOST: db, POSTGRES_USER: zabbix, POSTGRES_PASSWORD: zabbix, POSTGRES_DB: zabbix}
+    depends_on: [db]
+  web:
+    image: zabbix/zabbix-web-nginx-pgsql:ubuntu-5.0.2
+    environment:
+      DB_SERVER_HOST: db
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbix
+      POSTGRES_DB: zabbix
+      ZBX_SERVER_HOST: server
+      PHP_TZ: Asia/Seoul
+    ports: ["127.0.0.1:18950:8080"]
+    volumes:
+      - "../agentconf:/usr/share/zabbix/modules/agentconf"
+    depends_on: [db, server]
+  agent1:
+    image: zabbix/zabbix-agent:ubuntu-5.0.2
+    hostname: acccdb11
+    user: root
+    environment: {ZBX_HOSTNAME: acccdb11, ZBX_SERVER_HOST: server, ZBX_ENABLEREMOTECOMMANDS: "1", ZBX_TIMEOUT: "10"}
+    command: ["/bin/bash", "-c", "mkdir -p /zabbix/conf && printf 'LogFile=/tmp/a.log\nServer=10.221.29.95\nServerActive=10.221.29.95\n#Server=1.1.1.1\nHostname=acccdb11\n' > /zabbix/conf/zabbix_agentd.conf && echo AllowKey=system.run[*] >> /etc/zabbix/zabbix_agentd.conf && exec /usr/bin/docker-entrypoint.sh /usr/sbin/zabbix_agentd --foreground -c /etc/zabbix/zabbix_agentd.conf"]
+  agent2:
+    image: zabbix/zabbix-agent:ubuntu-5.0.2
+    hostname: acccdb22
+    environment: {ZBX_HOSTNAME: acccdb22, ZBX_SERVER_HOST: server, ZBX_ENABLEREMOTECOMMANDS: "0"}
+  # 5버전 방식(모듈이 안 될 때) 시험용 웹. 모듈 폴더를 붙이지 않는다.  docker compose --profile legacy up -d web-legacy
+  #   http://127.0.0.1:18951  — 시험 전 DB 의 module 표에서 agentconf 를 끈다 (같은 DB 를 씀)
+  web-legacy:
+    profiles: ["legacy"]
+    image: zabbix/zabbix-web-nginx-pgsql:ubuntu-5.0.2
+    environment:
+      DB_SERVER_HOST: db
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbix
+      POSTGRES_DB: zabbix
+      ZBX_SERVER_HOST: server
+      PHP_TZ: Asia/Seoul
+    ports: ["127.0.0.1:18951:8080"]
+    depends_on: [db, server]
