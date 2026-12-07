@@ -32,7 +32,8 @@ class AgentConfView extends CController {
 			'filter_runid' => 'string',
 			'filter_name' => 'string',
 			'filter_os' => 'string',
-			'filter_result' => 'string',
+			'filter_cfg' => 'string',
+			'filter_restart' => 'string',
 			'filter_from' => 'string',
 			'filter_to' => 'string',
 			'filter_latest' => 'in 0,1',
@@ -71,7 +72,9 @@ class AgentConfView extends CController {
 			'name' => trim((string) $c->getInput('filter_name', '')),
 			'os' => in_array($c->getInput('filter_os', ''), ['linux', 'aix', 'windows'], true)
 				? $c->getInput('filter_os') : '',
-			'result' => in_array($c->getInput('filter_result', ''), ['O', 'X'], true) ? $c->getInput('filter_result') : '',
+			'cfg' => in_array($c->getInput('filter_cfg', ''), ['O', 'X', 'none'], true) ? $c->getInput('filter_cfg') : '',
+			'rst' => in_array($c->getInput('filter_restart', ''), ['O', 'X', 'pending', 'none'], true)
+				? $c->getInput('filter_restart') : '',
 			'from_str' => (string) $c->getInput('filter_from', ''),
 			'to_str' => (string) $c->getInput('filter_to', ''),
 			'from' => $day($c->getInput('filter_from', ''), false),
@@ -95,12 +98,12 @@ class AgentConfView extends CController {
 		$meta = [];
 		if ($runid !== '') {
 			$meta = $store->getMeta($runid);
-			$latest = $store->getLatestResults($runid);
+			$states = $store->getStates($runid);
 			foreach ($store->getTargets($runid) as $t) {
-				$t['last'] = $latest[$t['key']] ?? null;
-				if ($t['last'] !== null) {
-					$t['last']['cell'] = AgentConfService::cellText($t['last']);
-				}
+				$st = $states[$t['key']] ?? AgentConfService::emptyState();
+				$t['state'] = $st;
+				$t['overall'] = AgentConfService::overall($st);
+				$t['detail'] = AgentConfService::detailText($st);
 				$targets[] = $t;
 			}
 		}
@@ -112,7 +115,7 @@ class AgentConfView extends CController {
 
 		// 하단 조회
 		if ($this->hasInput('filter_rst')) {
-			$filter = ['runid' => '', 'name' => '', 'os' => '', 'result' => '', 'from_str' => '', 'to_str' => '',
+			$filter = ['runid' => '', 'name' => '', 'os' => '', 'cfg' => '', 'rst' => '', 'from_str' => '', 'to_str' => '',
 				'from' => 0, 'to' => 0, 'latest' => true
 			];
 		}
@@ -123,12 +126,14 @@ class AgentConfView extends CController {
 		$rows = $store_error === null ? $store->search($filter, $conf['search_limit']) : [];
 		$counts = ['O' => 0, 'X' => 0];
 		foreach ($rows as $r) {
-			$counts[$r['result']] = ($counts[$r['result']] ?? 0) + 1;
+			if ($r['overall'] !== '') {
+				$counts[$r['overall']]++;
+			}
 		}
 
 		$url = (new CUrl('zabbix.php'))->setArgument('action', 'agentconf.view');
 		foreach (['runid' => $runid, 'filter_runid' => $filter['runid'], 'filter_name' => $filter['name'],
-				'filter_os' => $filter['os'], 'filter_result' => $filter['result'], 'filter_from' => $filter['from_str'],
+				'filter_os' => $filter['os'], 'filter_cfg' => $filter['cfg'], 'filter_restart' => $filter['rst'], 'filter_from' => $filter['from_str'],
 				'filter_to' => $filter['to_str'], 'filter_latest' => (int) $filter['latest']] as $k => $v) {
 			if ($v !== '') {
 				$url->setArgument($k, $v);

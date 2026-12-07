@@ -31,7 +31,8 @@ class AgentConfDownload extends CController {
 			'filter_runid' => 'string',
 			'filter_name' => 'string',
 			'filter_os' => 'string',
-			'filter_result' => 'string',
+			'filter_cfg' => 'string',
+			'filter_restart' => 'string',
 			'filter_from' => 'string',
 			'filter_to' => 'string',
 			'filter_latest' => 'in 0,1'
@@ -65,7 +66,7 @@ class AgentConfDownload extends CController {
 
 			$meta = $store->getMeta($runid);
 			$bin = (new AgentConfService($conf))->buildResultExcel($store->getSource($runid), $meta['sheets'],
-				$store->getLatestResults($runid)
+				$store->getStates($runid)
 			);
 
 			$name = preg_replace('/\.xlsx$/i', '', $meta['filename']).'_결과_'.date('Ymd_His').'.xlsx';
@@ -81,14 +82,21 @@ class AgentConfDownload extends CController {
 
 		$fp = fopen('php://temp', 'w+');
 		fwrite($fp, "\xEF\xBB\xBF");
-		fputcsv($fp, ['실행시각', '업로드 파일', '시트', '행', 'OS', '이름', 'Zabbix 호스트', '변경여부', '실패 사유',
-			'확인값(Server/ServerActive)', '확인 IP', '적용 스크립트', '확인 스크립트', '재시작 스크립트', '재시작 결과', '실행자'
+		fputcsv($fp, ['실행시각', '업로드 파일', '구분', 'OS', '이름', 'Zabbix 호스트', '단계', '스크립트', '단계 결과',
+			'설정 변경', '재기동', '변경여부(엑셀)', '변경된 값(Server/ServerActive)', '사유', '출력', '실행자'
 		]);
 		foreach ($rows as $r) {
-			fputcsv($fp, [date('Y-m-d H:i:s', $r['clock']), $r['filename'], $r['sheet'], $r['row'],
-				AgentConfService::OS_LIST[$r['os']] ?? $r['os'], $r['name'], $r['host'], $r['result'], $r['reason'],
-				$r['value'], $r['ip'], $r['scripts']['apply'], $r['scripts']['check'], $r['scripts']['restart'],
-				$r['restart_out'], $r['user']
+			$state = ($r['kind'] === 'state');
+			fputcsv($fp, [date('Y-m-d H:i:s', $r['clock']), $r['filename'], $state ? '현재 상태' : '실행 기록',
+				AgentConfService::OS_LIST[$r['os']] ?? $r['os'], $r['name'], $r['host'],
+				$state ? '' : (AgentConfService::STEP_LABEL[$r['step']] ?? $r['step']),
+				$state ? '' : $r['scriptid'],
+				$state ? '' : ($r['ok'] ? '성공' : '실패'),
+				(string) $r['cfg'],
+				$r['rst'] === null ? '' : AgentConfService::RST_LABEL[$r['rst']],
+				$state ? AgentConfService::cellText(['cfg' => $r['cfg'], 'rst' => $r['rst'],
+					'cfg_reason' => $r['cfg_reason'], 'rst_reason' => $r['rst_reason']]) : '',
+				$r['value'], $r['reason'], $r['out'], $r['user']
 			]);
 		}
 		rewind($fp);

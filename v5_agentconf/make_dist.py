@@ -1,11 +1,11 @@
 """배포 zip 두 개를 dist/ 에 만든다.  python make_dist.py
-  agentconf_v1.0.zip         모듈 방식 (기본)
-  agentconf_legacy_v1.0.zip  5버전 방식 (모듈이 안 될 때)
+  agentconf_v1.1.zip         모듈 방식 (기본)
+  agentconf_legacy_v1.1.zip  5버전 방식 (모듈이 안 될 때)
 agentconf/data 안의 결과·로그는 넣지 않는다 (.gitkeep, .htaccess 만). .sh 는 LF 로, 실행 권한을 붙여 넣는다.
 """
 import os, sys, zipfile, time
 ROOT = os.path.dirname(os.path.abspath(__file__))
-VER = '1.0'
+VER = '1.1'
 DIST = os.path.join(ROOT, 'dist')
 
 def files_under(base, rel):

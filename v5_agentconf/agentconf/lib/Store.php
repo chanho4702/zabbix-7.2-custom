@@ -6,7 +6,7 @@
  *   runs/<runid>/source.xlsx    올린 엑셀 원본
  *   runs/<runid>/meta.json      파일 이름, 올린 사람, 시각, 시트별 건수
  *   runs/<runid>/targets.json   엑셀에서 읽은 대상 + Zabbix 호스트 매칭 결과
- *   runs/<runid>/results.jsonl  실행 결과 (한 줄에 하나, 실행할 때마다 덧붙임 = 이력/로그)
+ *   runs/<runid>/results.jsonl  실행 기록 (단계마다 한 줄: 적용/확인/재기동/재기동 응답 확인. 덧붙이기만 함 = 이력/로그)
  *   agentconf.log               사람이 읽는 실행 로그 (실패 사유 포함)
  */
 
@@ -104,19 +104,35 @@ class Store {
 		return $runs;
 	}
 
-	public function appendResult(string $runid, array $result): void {
+	/**
+	 * 실행 기록 한 줄 덧붙이기 (단계마다 한 줄).
+	 */
+	public function appendResult(string $runid, array $rec): void {
 		file_put_contents($this->runDir($runid).'/results.jsonl',
-			json_encode($result, JSON_UNESCAPED_UNICODE)."\n", FILE_APPEND | LOCK_EX
+			json_encode($rec, JSON_UNESCAPED_UNICODE)."
+", FILE_APPEND | LOCK_EX
 		);
 
-		$line = date('Y-m-d H:i:s', $result['clock']).' ['.$runid.'] '.$result['user'].' '.$result['os'].' '
-			.$result['name'].' '.$result['result'].($result['reason'] !== '' ? ' '.$result['reason'] : '')
-			.' | '.str_replace(["\r", "\n"], [' ', ' / '], $result['value'])."\n";
+		$state = [];
+		if ($rec['cfg'] !== null) {
+			$state[] = '설정 '.$rec['cfg'];
+		}
+		if ($rec['rst'] !== null) {
+			$state[] = '재기동 '.$rec['rst'];
+		}
+		$line = date('Y-m-d H:i:s', $rec['clock']).' ['.$runid.'] '.$rec['user'].' '.$rec['os'].' '.$rec['name']
+			.' '.(AgentConfService::STEP_LABEL[$rec['step']] ?? $rec['step']).'#'.$rec['scriptid']
+			.' '.($rec['ok'] ? 'OK' : 'NG').($state ? ' ('.implode(', ', $state).')' : '')
+			.($rec['reason'] !== '' ? ' '.$rec['reason'] : '')
+			.' | '.str_replace(["
+", "
+"], [' ', ' / '], $rec['value'] !== '' ? $rec['value'] : $rec['out'])."
+";
 		file_put_contents($this->dir.'/agentconf.log', $line, FILE_APPEND | LOCK_EX);
 	}
 
 	/**
-	 * 한 업로드의 실행 이력 전체 (오래된 것부터).
+	 * 한 업로드의 실행 기록 전체 (오래된 것부터).
 	 */
 	public function getResults(string $runid): array {
 		$file = $this->runDir($runid).'/results.jsonl';
@@ -136,21 +152,23 @@ class Store {
 	}
 
 	/**
-	 * 행(key)별 마지막 결과.
+	 * 행(key)별 현재 상태 (설정 변경 / 재기동). 기록을 차례로 접어서 만든다.
 	 */
-	public function getLatestResults(string $runid): array {
-		$latest = [];
-		foreach ($this->getResults($runid) as $row) {
-			$latest[$row['key']] = $row;
+	public function getStates(string $runid): array {
+		$states = [];
+		foreach ($this->getResults($runid) as $rec) {
+			$states[$rec['key']] = AgentConfService::foldState($states[$rec['key']] ?? null, $rec);
 		}
 
-		return $latest;
+		return $states;
 	}
 
 	/**
-	 * 하단 조회. 모든 업로드(또는 하나)의 결과에서 조건에 맞는 것 (새것부터).
+	 * 하단 조회 (새것부터).
+	 *   latest = true  : 호스트별 현재 상태 한 줄씩
+	 *   latest = false : 실행 기록(단계별) 전체
 	 *
-	 * @param array $f  runid, name, os, result(''|O|X), from(ts), to(ts), latest(bool)
+	 * @param array $f  runid, name, os, cfg(''|O|X|none), rst(''|O|X|pending|none), from(ts), to(ts), latest(bool)
 	 */
 	public function search(array $f, int $limit): array {
 		$runids = ($f['runid'] !== '' && $this->hasRun($f['runid']))
@@ -158,9 +176,74 @@ class Store {
 			: array_keys($this->listRuns(PHP_INT_MAX));
 		$out = [];
 
+		$match = function (string $want, $have): bool {
+			if ($want === '') {
+				return true;
+			}
+			if ($want === 'none') {
+				return $have === '' || $have === null;
+			}
+			if ($want === 'pending') {
+				return $have === 'pending' || $have === 'unknown';
+			}
+
+			return $have === $want;
+		};
+
 		foreach ($runids as $runid) {
-			$rows = $f['latest'] ? array_values($this->getLatestResults($runid)) : $this->getResults($runid);
 			$filename = $this->getMeta($runid)['filename'] ?? '';
+			$targets = [];
+			foreach ($this->getTargets($runid) as $t) {
+				$targets[$t['key']] = $t;
+			}
+
+			if ($f['latest']) {
+				$rows = [];
+				foreach ($this->getStates($runid) as $key => $st) {
+					$t = $targets[$key] ?? null;
+					if ($t === null) {
+						continue;
+					}
+					$rows[] = [
+						'kind' => 'state',
+						'runid' => $runid,
+						'key' => $key,
+						'os' => $t['os'],
+						'name' => $t['name'],
+						'host' => $t['host'],
+						'cfg' => $st['cfg'],
+						'rst' => $st['rst'],
+						'overall' => AgentConfService::overall($st),
+						'cfg_reason' => $st['cfg_reason'],
+						'rst_reason' => $st['rst_reason'],
+						'value' => $st['value'],
+						'reason' => trim(($st['cfg'] === 'X' ? '설정: '.$st['cfg_reason'] : '')."
+"
+							.($st['rst_reason'] !== '' ? '재기동: '.$st['rst_reason'] : '')),
+						'detail' => AgentConfService::detailText($st),
+						'out' => $st['rst_out'],
+						'step' => $st['step'],
+						'clock' => $st['clock'],
+						'user' => $st['user']
+					];
+				}
+			}
+			else {
+				$rows = [];
+				foreach ($this->getResults($runid) as $rec) {
+					if (!isset($rec['step'])) {
+						// 예전 형식 기록
+						$st = AgentConfService::foldState(null, $rec);
+						$rec += ['step' => 'apply', 'ok' => $rec['result'] === 'O', 'cfg' => $st['cfg'],
+							'rst' => $st['rst'] !== '' ? $st['rst'] : null, 'out' => $rec['apply_out'] ?? '',
+							'scriptid' => $rec['scripts']['apply'] ?? 0
+						];
+					}
+					$rec['kind'] = 'log';
+					$rec['overall'] = $rec['ok'] ? 'O' : 'X';
+					$rows[] = $rec;
+				}
+			}
 
 			foreach ($rows as $row) {
 				if ($f['name'] !== '' && mb_stripos($row['name'].' '.$row['host'], $f['name']) === false) {
@@ -169,7 +252,7 @@ class Store {
 				if ($f['os'] !== '' && $row['os'] !== $f['os']) {
 					continue;
 				}
-				if ($f['result'] !== '' && $row['result'] !== $f['result']) {
+				if (!$match($f['cfg'], $row['cfg']) || !$match($f['rst'], $row['rst'])) {
 					continue;
 				}
 				if ($f['from'] && $row['clock'] < $f['from']) {
