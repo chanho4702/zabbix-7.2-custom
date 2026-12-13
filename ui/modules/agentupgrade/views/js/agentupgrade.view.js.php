@@ -44,6 +44,10 @@
 .au-plan summary { cursor: pointer; color: #0275b8; }
 .au-plan .au-script { max-height: 220px; }
 .au-bar:empty { display: none; }
+.au-right { margin-left: auto; }
+.au-drop { border: 2px dashed #acbbc2; padding: 14px; margin: 8px 0; text-align: center; }
+.au-drop-on { border-color: #0275b8; background: #e8f5ff; }
+.au-files td { word-break: break-all; }
 .au-pages { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .au-filter { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: end; }
 .au-field { display: flex; flex-direction: column; gap: 3px; }
@@ -658,7 +662,8 @@ const agentUpgrade = new class {
 			this.el('h4', {}, 'OS · 버전별로 한꺼번에'),
 			this.el('div', {class: 'au-bar'},
 				this.button(`${all.length}대 조사`, () => this.enqueue('survey', all), {class: '', disabled: !all.length}),
-				this.el('span', {class: 'grey'}, '확인만 하고 서버를 바꾸지 않습니다. 위 필터로 고른 호스트만 대상입니다.')
+				this.el('span', {class: 'grey'}, '확인만 하고 서버를 바꾸지 않습니다. 위 필터로 고른 호스트만 대상입니다.'),
+				this.button(`패치 파일 올리기 · 관리 (${this.files.length})`, () => this.openFiles(), {class: 'btn-alt au-right'})
 			),
 			this.table(['OS · 버전', '호스트', '현재 에이전트 버전', '상태', '패치 설정 (묶음 전체)', ''], rows, '조건에 맞는 호스트가 없습니다.')
 		);
@@ -1054,10 +1059,11 @@ const agentUpgrade = new class {
 
 	async request(action, fields = {}) {
 		try {
-			const response = await fetch(`zabbix.php?action=agentupgrade.${action}`, {
-				method: 'POST',
-				body: new URLSearchParams({...fields, [<?= json_encode(CSRF_TOKEN_NAME) ?>]: this.tokens[action]})
-			});
+			// 파일이 들어 있으면(올리기) FormData 로 보낸다.
+			const body = fields.chunk ? new FormData() : new URLSearchParams();
+			Object.entries({...fields, [<?= json_encode(CSRF_TOKEN_NAME) ?>]: this.tokens[action]}).forEach(([key, value]) => body.append(key, value));
+
+			const response = await fetch(`zabbix.php?action=agentupgrade.${action}`, {method: 'POST', body});
 			const json = await response.json();
 
 			// 로그인이 풀리거나 권한이 없으면 코어가 다른 모양의 오류를 준다.
@@ -1169,6 +1175,144 @@ const agentUpgrade = new class {
 		], 'modal-popup-large');
 	}
 
+	// ── 패치 파일 올리기 ────────────────────────────────────────────────────
+
+	size(bytes) {
+		return bytes === null ? '' : bytes < 1048576 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
+	}
+
+	/** 파일 하나를 조각으로 나눠 올린다. 조각이 작아야 웹 서버의 업로드 제한(보통 1~2MB)에 걸리지 않는다. */
+	async uploadFile(file, overwrite, onprogress) {
+		const CHUNK = 512 * 1024;
+		const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+		let offset = 0;
+		let result;
+
+		do {
+			const chunk = file.slice(offset, offset + CHUNK);
+			result = await this.request('upload', {name: file.name, key, offset, total: file.size, overwrite: overwrite ? 1 : 0, chunk});
+
+			if (result.error) {
+				return result;
+			}
+
+			offset += chunk.size;
+			onprogress(offset / file.size);
+		}
+		while (offset < file.size);
+
+		return result.done ? result : {error: '끝까지 받지 못했습니다. 다시 올리세요'};
+	}
+
+	/** 패치 파일 창: 올리기, 목록, 로그인 없이 열리는지 확인, 지우기. */
+	openFiles() {
+		const OS = {linux: 'Linux', aix: 'AIX', windows: 'Windows'};
+		const content = this.el('div', {class: 'au-files'});
+		const overwrite = this.el('input', {type: 'checkbox', id: 'au_overwrite'});
+		const input = this.el('input', {type: 'file', multiple: true, 'aria-label': '올릴 패치 파일', onchange: () => {
+			upload([...input.files]);
+			input.value = '';
+		}});
+		const results = this.el('div', {role: 'status'});
+		const list = this.el('div');
+		const checks = {};
+		const refresh = files => {
+			this.files = files;
+			draw();
+			this.render();
+		};
+		const check = async name => {
+			checks[name] = {text: '확인 중…'};
+			draw();
+			const result = await this.request('files', {check: name});
+			checks[name] = result.error ? {ok: false, text: result.error} : result;
+			draw();
+		};
+		const upload = async files => {
+			input.disabled = true;
+
+			for (const file of files) {
+				const line = this.el('div', {}, `${file.name} (${this.size(file.size)}) 올리는 중 0%`);
+				results.prepend(line);
+				const result = await this.uploadFile(file, overwrite.checked, done => {
+					line.textContent = `${file.name} (${this.size(file.size)}) 올리는 중 ${Math.floor(done * 100)}%`;
+				});
+				line.className = result.error ? 'au-fail' : 'au-ok';
+				line.textContent = result.error ? `${file.name}: ${result.error}` : `${file.name}: 올렸습니다. SHA-256 ${result.sha256}`;
+
+				if (!result.error) {
+					refresh(result.files);
+					check(file.name);
+				}
+			}
+
+			input.disabled = false;
+			overwrite.checked = false;
+		};
+		const remove = async name => {
+			if (!confirm(`웹 서버에서 지웁니다. 되돌릴 수 없습니다.\n\n${name}`)) {
+				return;
+			}
+
+			const result = await this.request('files', {delete: name});
+			results.prepend(this.el('div', {class: result.error ? 'au-fail' : ''}, `${name}: ${result.error ?? '지웠습니다.'}`));
+
+			if (result.files) {
+				refresh(result.files);
+			}
+		};
+		const draw = () => {
+			list.replaceChildren(this.table(['파일', 'OS', '방식', '버전', '크기', '올린 시각', '로그인 없이 열리는지', ''], this.files.map(f => {
+				const state = checks[f.name];
+
+				return this.el('tr', {},
+					this.el('td', {}, f.name),
+					this.el('td', {class: f.os === null ? 'au-warn' : ''}, OS[f.os] ?? '모름'),
+					this.el('td', {class: 'nowrap'}, f.package ? '패키지' : '압축'),
+					this.el('td', {}, f.version),
+					this.el('td', {class: 'nowrap'}, this.size(f.size)),
+					this.el('td', {class: 'nowrap'}, f.time),
+					this.el('td', {class: state?.ok === true ? 'au-ok' : state?.ok === false ? 'au-fail' : ''}, f.size === null ? '설정 파일에만 있음'
+						: state ? state.text : this.button('확인', () => check(f.name))
+					),
+					this.el('td', {}, f.size === null ? '' : this.button('지우기', () => remove(f.name)))
+				);
+			}), '패치 파일이 없습니다.'));
+		};
+		const drop = this.el('div', {class: 'au-drop',
+			ondragover: e => {
+				e.preventDefault();
+				drop.classList.add('au-drop-on');
+			},
+			ondragleave: () => drop.classList.remove('au-drop-on'),
+			ondrop: e => {
+				e.preventDefault();
+				drop.classList.remove('au-drop-on');
+
+				if (!input.disabled) {
+					upload([...e.dataTransfer.files]);
+				}
+			}
+		}, '파일을 여기에 끌어 놓거나 고르세요  ', input,
+			this.el('div', {}, this.el('label', {for: 'au_overwrite'}, overwrite, ' 같은 이름이 있으면 덮어쓰기'))
+		);
+
+		draw();
+		content.append(
+			...(this.upload_problem !== null
+				? [this.el('p', {class: 'au-fail'}, this.upload_problem)]
+				: [
+					this.el('p', {class: 'grey'}, `웹 서버의 ${this.patch_dir} 에 저장합니다. DB 에는 넣지 않습니다. `
+						+ '내려받은 원래 이름 그대로 올리세요. 이름으로 OS 와 버전을 알아봅니다.'
+					),
+					drop, results
+				]
+			),
+			list
+		);
+		this.dialogue('패치 파일', content, [{title: '닫기', cancel: true, action: () => {}}], 'modal-popup-large');
+	}
+
 	/** 패치 창의 한 칸 (묶음 하나). */
 	planBox(row, draw) {
 		const {plan, os} = row;
@@ -1196,7 +1340,7 @@ const agentUpgrade = new class {
 
 			return node;
 		};
-		const registered = this.installers.filter(s => s.source === 'zabbix');
+		const registered = this.installers.filter(s => s.source === 'zabbix' && (s.os === '' || (s.os === 'windows') === (os === 'windows')));
 		const own = this.installers.filter(s => s.source === 'module' && (s.os === 'windows') === (os === 'windows'));
 		const scripts = this.el('select', {onchange: e => set({script: e.target.value})},
 			this.el('option', {value: ''}, auto === '' ? '(선택하세요)' : `자동: ${auto}`),

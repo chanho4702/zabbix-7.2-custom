@@ -15,6 +15,10 @@ return [
 	// 예: 'http://10.1.1.10/zabbix/agentpatch'   (로그인 없이 열려야 한다)
 	'patch_url' => '',
 
+	// 화면에서 올릴 수 있는 파일의 최대 크기 (MB). 0 이면 올리기 기능을 끈다.
+	// patch_dir 에 웹 서버(PHP) 계정의 쓰기 권한이 있어야 한다. 나눠서 보내므로 php.ini 의 업로드 제한은 안 바꿔도 된다.
+	'upload_max_mb' => 200,
+
 	// 키 => 파일. 두 가지로 쓴다.
 	//   1) 그 OS(또는 묶음)의 기본 선택 파일
 	//   2) patch_dir 를 읽을 수 없을 때(권한 없음 등)의 파일 목록
@@ -38,14 +42,22 @@ return [
 	'install' => [
 		'linux' => [
 			'rpm' => 'install_rpm.sh',
-			'tar.gz' => 'install_targz.sh'
+			'tar.gz' => 'install_targz.sh',
+			'tgz' => 'install_targz.sh',
+			'tar' => 'install_targz.sh'
 		],
-		// AIX 와 윈도우는 실제 서버로 시험하지 못했다. 한 대로 시험해 본 뒤 주석을 풀어 쓴다.
+		// AIX 와 윈도우는 흉내 낸 환경에서만 시험했다. 실제 서버 한 대로 먼저 확인한다.
 		'aix' => [
-			// 'tar.gz' => 'install_targz.sh'
+			'tar.gz' => 'install_targz.sh',
+			'tgz' => 'install_targz.sh',
+			'tar.z' => 'install_targz.sh',
+			'tar' => 'install_targz.sh',
+			'rpm' => 'install_rpm.sh',
+			'bff' => 'install_bff.sh'
 		],
 		'windows' => [
-			// 'msi' => 'install_msi.ps1'
+			'msi' => 'install_msi.ps1',
+			'zip' => 'install_zip.ps1'
 		]
 	],
 
@@ -53,7 +65,8 @@ return [
 	// (섞으면 에이전트가 두 개 깔린다)
 	'package_extensions' => ['rpm', 'deb', 'bff', 'msi'],
 
-	// 재기동 스크립트 (scripts 폴더의 파일). 비우면 자동: 서비스면 서비스 재시작, 아니면 종료 후 같은 설정으로 다시 실행.
+	// 재기동 스크립트 (scripts 폴더의 파일). 비우면 자동: 서비스(systemd, init, AIX SRC, 윈도우 서비스)면 서비스 재시작,
+	// 아니면 종료 후 같은 설정으로 다시 실행.
 	'restart' => ['linux' => '', 'aix' => '', 'windows' => ''],
 
 	// ── 대상 서버의 작업 폴더 ───────────────────────────────────────────────

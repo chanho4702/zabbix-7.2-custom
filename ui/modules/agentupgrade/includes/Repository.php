@@ -175,6 +175,22 @@ class Repository {
 		);
 	}
 
+	/** 이 파일로 아직 끝나지 않은 패치의 수. */
+	public function unfinishedWith(string $file): int {
+		return $this->value("SELECT COUNT(*) AS n FROM ".$this->table." WHERE kind='upgrade' AND status IN ".self::UNFINISHED
+			.' AND file='.\zbx_dbstr($file)
+		);
+	}
+
+	/** 이 파일을 쓰도록 저장된 설정. @return array  ['묶음 RHEL 7', '호스트 web01', ...] */
+	public function plansWith(string $file): array {
+		$rows = $this->rows("u.id IN (SELECT MAX(id) FROM ".$this->table." WHERE kind IN ('file','group') GROUP BY kind,hostid,lane)"
+			.' AND u.file='.\zbx_dbstr($file).' ORDER BY u.lane,u.host'
+		);
+
+		return array_map(static fn($row) => $row['kind'] === 'group' ? '묶음 '.$row['lane'] : '호스트 '.$row['host'], $rows);
+	}
+
 	/** 실행 기록(출력과 스크립트 포함), 최근 것부터. */
 	public function history(array $hostids, int $limit, bool $with_script = true): array {
 		return $hostids

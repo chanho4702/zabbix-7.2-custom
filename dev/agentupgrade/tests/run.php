@@ -21,6 +21,14 @@ switch ($argv[1] ?? '') {
 	case 'win-net': echo Rules::checkUrlCommand('windows', $win); exit;
 	case 'win-launch': echo $launch($win)['command']; exit;
 	case 'win-script': echo $launch($win)['script']; exit;
+	// 임의의 값으로 시작 명령 만들기: run.php launch <os> <파일 이름> <url> <작업 폴더> '<조사 결과 JSON>' [받을 경로]
+	case 'launch':
+		[, , $os, $name, $url, $dir, $survey] = $argv;
+		echo Rules::launch($os, ['name' => $name, 'url' => $url, 'size' => null, 'sha256' => null], 7, $dir, '7.0.26', json_decode($survey, true), $conf,
+			['dir' => $argv[7] ?? '', 'install' => ['name' => 'x', 'body' => Rules::script(Rules::installScript($os, $name, $conf))], 'restart' => 'auto']
+		)['command'];
+		exit;
+	case 'survey': echo Rules::surveyCommand($argv[2], $conf); exit;
 }
 
 $n = 0; $bad = 0;
@@ -58,7 +66,8 @@ eq(Rules::targetVersion('zabbix-agent-7.0.26-release1.el7.x86_64.rpm', $conf), '
 eq(Rules::targetVersion('zabbix-agent-7.0.10-1.rpm', $conf), '7.0.10', 'version from name');
 eq(Rules::targetVersion('agent.tar.gz', $conf), '7.0.26', 'default version');
 eq(Rules::installScript('linux', 'a.rpm', $conf), 'install_rpm.sh', 'rpm script');
-eq(Rules::installScript('aix', 'a.tar.gz', $conf), '', 'untested os is empty by default');
+eq(Rules::installScript('aix', 'a.tar.Z', $conf), 'install_targz.sh', 'aix tar.Z');
+eq(Rules::installScript('windows', 'a.exe', $conf), '', 'no script for exe');
 eq(Rules::installScript('linux', 'a.tar.gz', ['install' => ['linux' => ['gz' => 'bad', 'tar.gz' => 'good']]]), 'good', 'longest extension');
 eq(Rules::fitsType('a.rpm', 'package', $conf), true, 'rpm on package host');
 eq(Rules::fitsType('a.rpm', 'archive', $conf), false, 'rpm on archive host');
@@ -153,6 +162,37 @@ $l = Rules::launch('linux', $file, 9, '/w', '7.0.26', $m, $conf,
 eq(str_contains($l['command'], "FILE='/zabbix/patch/".$file['name']."'"), true, 'file goes to chosen dir');
 eq(str_contains($l['command'], "#!/bin/bash\necho \"hi\"\nAU_EOF_INSTALL"), true, 'registered body, no CR');
 eq(str_contains($l['command'], "if [ 'script' = script ]"), true, 'restart by script');
+
+// 올리기: 이름과 내용 검사
+foreach (['zabbix-agent-7.0.26-release1.el8.x86_64.rpm' => true, 'zabbix_agent-7.0.26-aix-7.1-powerpc.tar.gz' => true, 'zabbix_agent-7.0.26-windows-amd64-openssl.zip' => true,
+		'zabbix_agent-7.0.26-linux.php' => false, 'x.php.7.0.26-linux.tar.gz' => false, 'a (1)-7.0.26.rpm' => false, '../a-7.0.26.rpm' => false, '.a-7.0.26.rpm' => false,
+		"a-7.0.26.rpm\n" => false, 'agent-7.0.26.tar.gz' => false, 'zabbix-agent.rpm' => false, 'a-7.0.26-linux.sh' => false] as $name => $want) {
+	eq(Rules::uploadNameProblem($name, $conf) === null, $want, 'upload name '.json_encode($name));
+}
+require $root.'/includes/Uploads.php';
+$dir = sys_get_temp_dir().'/up'.getmypid(); mkdir($dir);
+$up = new Uploads(['patch_dir' => $dir, 'upload_max_mb' => 1] + $conf);
+$send = function (string $name, string $data, bool $over = false, int $cut = 4) use ($up) {
+	$key = bin2hex(random_bytes(16)); $tmp = tempnam('/tmp', 'c');
+	for ($o = 0; $o < strlen($data); $o += $cut) {
+		file_put_contents($tmp, substr($data, $o, $cut));
+		$r = $up->receive($name, $key, $o, strlen($data), $over, $tmp);
+		if (isset($r['error'])) { break; }
+	}
+	return $r;
+};
+$rpm = 'zabbix-agent-7.0.26-1.el7.x86_64.rpm'; $good = "\xed\xab\xee\xdb0123456789";
+eq($send($rpm, $good)['sha256'] ?? null, hash('sha256', $good), 'upload ok');
+eq(file_get_contents("$dir/$rpm"), $good, 'content joined');
+eq(isset($send($rpm, $good.'x')['error']), true, 'no silent overwrite');
+eq(isset($send($rpm, $good.'x', true)['done']), true, 'overwrite when asked');
+eq(isset($send('zabbix-agent-7.0.26-2.el7.x86_64.rpm', '<html>login</html>')['error']), true, 'wrong content');
+eq(isset($send('zabbix-agent-7.0.26-3.el7.x86_64.rpm', $good.str_repeat('x', 1048576), false, 600000)['error']), true, 'too big');
+$tmp = tempnam('/tmp', 'c'); file_put_contents($tmp, 'abcd');
+eq(isset($up->receive('zabbix-agent-7.0.26-4.el7.x86_64.rpm', str_repeat('a', 32), 4, 8, false, $tmp)['error']), true, 'chunk without start');
+eq(isset($up->receive('zabbix-agent-7.0.26-4.el7.x86_64.rpm', '../../x', 0, 8, false, $tmp)['error']), true, 'bad key');
+eq(array_values(array_diff(scandir($dir), ['.', '..'])), [$rpm], 'no leftovers');
+eq($up->delete('../x') !== null, true, 'delete outside'); eq($up->delete($rpm), null, 'delete'); eq(file_exists("$dir/$rpm"), false, 'deleted');
 
 echo $bad ? "$bad / $n FAILED\n" : "OK $n\n";
 exit($bad ? 1 : 0);

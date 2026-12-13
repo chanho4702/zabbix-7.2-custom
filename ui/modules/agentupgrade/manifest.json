@@ -12,6 +12,8 @@
 		"agentupgrade.enqueue": {"class": "UpgradeEnqueue", "layout": "layout.json"},
 		"agentupgrade.plan": {"class": "UpgradePlan", "layout": "layout.json"},
 		"agentupgrade.register": {"class": "UpgradeRegister", "layout": "layout.json"},
+		"agentupgrade.upload": {"class": "UpgradeUpload", "layout": "layout.json"},
+		"agentupgrade.files": {"class": "UpgradeFiles", "layout": "layout.json"},
 		"agentupgrade.work": {"class": "UpgradeWork", "layout": "layout.json"},
 		"agentupgrade.status": {"class": "UpgradeStatus", "layout": "layout.json"},
 		"agentupgrade.stop": {"class": "UpgradeStop", "layout": "layout.json"},

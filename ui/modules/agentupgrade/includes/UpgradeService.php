@@ -449,6 +449,74 @@ class UpgradeService {
 		return ['saved' => count($rows)];
 	}
 
+	// ── 패치 파일 올리기 / 지우기 ────────────────────────────────────────────
+
+	public function uploads(): Uploads {
+		return new Uploads($this->conf);
+	}
+
+	/** 화면에 줄 파일 목록. */
+	public function files(): array {
+		$files = [];
+
+		foreach (Rules::listFiles($this->conf)['files'] as $name => $file) {
+			$name = (string) $name;
+			$files[] = ['name' => $name, 'os' => $file['os'],
+				'package' => Rules::isPackage($name, $this->conf),
+				'auto' => array_map(fn($os) => Rules::installScript($os, $name, $this->conf),
+					['linux' => 'linux', 'aix' => 'aix', 'windows' => 'windows']
+				),
+				'version' => Rules::targetVersion($name, $this->conf),
+				// 설정 파일에만 적힌 파일은 크기를 모르고, 여기서 지울 수도 없다.
+				'size' => $file['path'] !== null ? (int) @filesize($file['path']) : null,
+				'time' => $file['path'] !== null ? date('Y-m-d H:i', (int) @filemtime($file['path'])) : ''
+			];
+		}
+
+		return $files;
+	}
+
+	/** 지금 쓰고 있어서 바꾸거나 지우면 안 되는 이유. */
+	private function fileInUse(string $name): ?string {
+		$n = $this->repository->unfinishedWith($name);
+
+		return $n > 0 ? '이 파일로 패치 중이거나 대기 중인 서버가 '.$n.'대 있습니다. 끝난 뒤에 하세요' : null;
+	}
+
+	public function upload(string $name, string $key, int $offset, int $total, bool $overwrite, string $chunk): array {
+		$error = $overwrite ? $this->fileInUse($name) : null;
+		$result = $error !== null ? ['error' => $error] : $this->uploads()->receive($name, $key, $offset, $total, $overwrite, $chunk);
+
+		if (array_key_exists('done', $result) || array_key_exists('error', $result)) {
+			$this->log->write(array_key_exists('done', $result) ? 'OK' : 'FAIL', '패치 파일 올리기', ['파일' => $name, '크기' => $total,
+				'덮어쓰기' => $overwrite ? '예' : '', 'sha256' => $result['sha256'] ?? '', '사유' => $result['error'] ?? '',
+				'사용자' => CWebUser::$data['username']
+			]);
+		}
+
+		return array_key_exists('done', $result) ? $result + ['files' => $this->files()] : $result;
+	}
+
+	public function deleteFile(string $name): ?string {
+		$plans = $this->repository->plansWith($name);
+		$error = $this->fileInUse($name) ?? ($plans
+			? '이 파일을 쓰도록 설정된 곳이 있습니다: '.implode(', ', array_slice($plans, 0, 5)).(count($plans) > 5 ? ' 외 '.(count($plans) - 5) : '')
+				.'. 먼저 다른 파일로 바꾸세요'
+			: $this->uploads()->delete($name)
+		);
+		$this->log->write($error === null ? 'OK' : 'FAIL', '패치 파일 지우기', ['파일' => $name, '사유' => $error ?? '',
+			'사용자' => CWebUser::$data['username']
+		]);
+
+		return $error;
+	}
+
+	public function checkFile(string $name): array {
+		$file = Rules::listFiles($this->conf)['files'][$name] ?? null;
+
+		return $file !== null && $file['path'] !== null ? Uploads::checkOpen($file) : ['error' => '패치 폴더에 없는 파일입니다: '.$name];
+	}
+
 	// ── 작업자 ──────────────────────────────────────────────────────────────
 
 	/**

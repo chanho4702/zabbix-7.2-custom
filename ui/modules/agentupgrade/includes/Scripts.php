@@ -13,10 +13,13 @@ use API;
 
 class Scripts {
 
-	/** [등록] 버튼이 Zabbix 에 넣는 것. 시험한 것만. */
+	/** [등록] 버튼이 Zabbix 에 넣는 것. */
 	private const DEFAULTS = [
 		'install_rpm.sh' => '[디무브] 에이전트 업그레이드 - rpm 설치',
-		'install_targz.sh' => '[디무브] 에이전트 업그레이드 - tar.gz 설치'
+		'install_targz.sh' => '[디무브] 에이전트 업그레이드 - tar.gz 설치',
+		'install_bff.sh' => '[디무브] 에이전트 업그레이드 - AIX bff 설치',
+		'install_msi.ps1' => '[디무브] 에이전트 업그레이드 - 윈도우 msi 설치',
+		'install_zip.ps1' => '[디무브] 에이전트 업그레이드 - 윈도우 zip 설치'
 	];
 
 	/**
@@ -33,7 +36,8 @@ class Scripts {
 		]) ?: [];
 
 		foreach ($scripts as $script) {
-			$list[] = ['ref' => 'zabbix:'.$script['scriptid'], 'name' => $script['name'], 'source' => 'zabbix', 'os' => '',
+			$list[] = ['ref' => 'zabbix:'.$script['scriptid'], 'name' => $script['name'], 'source' => 'zabbix',
+				'os' => self::osOf((string) array_search($script['name'], self::DEFAULTS, true)),
 				'body' => $script['command'], 'problem' => Rules::scriptProblem($script['command'])
 			];
 		}
@@ -41,11 +45,16 @@ class Scripts {
 		foreach (glob(dirname(__DIR__).'/scripts/install_*') ?: [] as $path) {
 			$name = basename($path);
 			$list[] = ['ref' => 'module:'.$name, 'name' => $name, 'source' => 'module',
-				'os' => str_ends_with($name, '.ps1') ? 'windows' : 'unix', 'body' => Rules::script($name), 'problem' => ''
+				'os' => self::osOf($name), 'body' => Rules::script($name), 'problem' => ''
 			];
 		}
 
 		return $list;
+	}
+
+	/** 파일 이름으로 본 OS. 모르면 '' (사람이 등록한 스크립트). */
+	private static function osOf(string $name): string {
+		return $name === '' ? '' : (str_ends_with($name, '.ps1') ? 'windows' : 'unix');
 	}
 
 	/**

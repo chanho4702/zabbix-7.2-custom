@@ -27,13 +27,14 @@ services:
       - "../../ui/modules/agentupgrade:/usr/share/zabbix/modules/agentupgrade:ro"
       - "../../ui/modules/agentupgrade/conf:/conf-real:ro"
       - "./conf.dev.php:/usr/share/zabbix/modules/agentupgrade/conf/agentupgrade.conf.php:ro"
-      - "patch:/usr/share/zabbix/agentpatch:ro"
+      - "patch:/usr/share/zabbix/agentpatch"
     depends_on: [db, server, patch]
   # 윈도우 폴더를 nginx 에 바로 연결하면 파일이 0 바이트로 나가서(Docker Desktop 문제) 볼륨으로 복사해 쓴다.
   # patch 폴더의 파일을 바꾸면: docker compose up -d --force-recreate patch
   patch:
     image: alpine
-    command: ["cp", "-r", "/src/.", "/dst/"]
+    # 1997 = 웹 컨테이너의 PHP 계정. 화면에서 올릴 수 있게 폴더 주인을 바꾼다.
+    command: ["sh", "-c", "cp -r /src/. /dst/ && chown -R 1997 /dst"]
     volumes: ["./patch:/src:ro", "patch:/dst"]
   agent1:
     <<: *agent

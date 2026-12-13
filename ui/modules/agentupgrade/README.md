@@ -9,7 +9,7 @@ Zabbix 화면에서 리눅스 / 윈도우 / AIX 서버의 에이전트(5.x)를 7
 
 1. 이 폴더를 프론트엔드의 `modules/agentupgrade` 로 복사
 2. `conf/agentupgrade.conf.php` 의 `patch_dir`, `patch_url` 채우기
-3. `log_file` 의 폴더를 만들고 PHP 계정에 쓰기 권한
+3. `patch_dir` 과 `log_file` 의 폴더를 만들고 PHP 계정에 쓰기 권한
 4. 관리 → 일반 → 모듈 → [디렉토리 스캔] → 사용
 
 ## 구조
@@ -22,6 +22,7 @@ Zabbix 화면에서 리눅스 / 윈도우 / AIX 서버의 에이전트(5.x)를 7
 | `includes/Repository.php` | 전용 표와 대기열. DB 에 쓰는 유일한 곳 |
 | `includes/UpgradeService.php` | 대상 조회, 원격 명령, 조사, 패치, 결과 확인, 작업자 |
 | `includes/Scripts.php` | 고를 수 있는 설치 스크립트: Zabbix 에 등록된 것과 모듈의 것. 기본 스크립트 등록 |
+| `includes/Uploads.php` | 패치 파일 올리기(나눠 받기, 검사), 지우기, 로그인 없이 열리는지 확인 |
 | `includes/Log.php` | 웹 서버 로그 파일 |
 | `actions/`, `views/` | 화면. 현황판(`UpgradeBoard`)은 일괄 업그레이드 화면과 같은 데이터와 JS 를 쓴다 |
 
@@ -40,12 +41,15 @@ Zabbix 화면에서 리눅스 / 윈도우 / AIX 서버의 에이전트(5.x)를 7
 
 ## 지켜야 할 것
 
-- 코어 표의 구조를 바꾸지 않는다. 코어 데이터가 필요하면 API 로 넣는다. 지금은 [등록] 버튼이 `[디무브]` 로 시작하는 스크립트 두 개를 추가하는 것뿐이다.
+- 코어 표의 구조를 바꾸지 않는다. 코어 데이터가 필요하면 API 로 넣는다. 지금은 [등록] 버튼이 `[디무브]` 로 시작하는 스크립트를 추가하는 것뿐이다.
 - 전용 표는 `agent_upgrade` 하나. 화면을 처음 열 때 만들고, 권한이 없으면 `sql/` 을 직접 실행한다. 지우기: `DROP TABLE agent_upgrade;`
 - sudo 는 쓰지 않는다. 가능 여부만 표시한다.
-- 윈도우 스크립트에는 큰따옴표와 `%` 를 쓸 수 없고, `survey_`, `check_url_`, `launch_`, `status_` 는 한 줄이 한 문장이어야 한다.
+- 윈도우의 `survey_`, `check_url_`, `launch_`, `status_` 는 cmd 한 줄로 보낸다. 큰따옴표와 `%` 를 쓸 수 없고, 한 줄이 한 문장이어야 한다.
+  `upgrade_`, `install_`, `restart_` 는 gzip+base64 로 보내므로 제한이 없다. 전체가 8,000자를 넘으면 안 된다. PowerShell 2 에서도 돌아야 한다.
+- 유닉스 스크립트는 AIX 의 ksh88 에서도 돌아야 한다. 주석은 보내기 전에 뺀다.
+- 올릴 수 있는 이름과 종류는 `Rules::uploadNameProblem` 이 정한다. 웹으로 열리는 폴더라서 느슨하게 하면 안 된다.
 
 ## 시험
 
 `dev/agentupgrade/compose.yaml` 머리말 참고. 규칙 시험은 `dev/agentupgrade/tests/run.php`.
-확인하지 못한 것: 윈도우 실제 패치(msi, 서비스 재시작), AIX, RHEL 6/7 실물, 프록시 뒤 서버, PSK/인증서, MySQL, Apache mod_php.
+확인하지 못한 것: 실제 윈도우 서버와 AIX (흉내 낸 환경에서만 확인), RHEL 6/7 실물, 프록시 뒤 서버, PSK/인증서, MySQL, Apache mod_php.

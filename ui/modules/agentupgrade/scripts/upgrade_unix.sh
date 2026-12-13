@@ -2,8 +2,11 @@
 # 패치 (리눅스, AIX): 내려받기 → 설치 → 재기동. 에이전트와 분리되어 대상 서버에서 혼자 돈다.
 # 진행 상태는 status 파일, 출력은 log 파일에 남기고 화면이 그 파일을 읽는다.
 DIR='{{DIR}}'; FILE='{{FILE}}'; URL='{{URL}}'; VERSION='{{VERSION}}'
-BIN='{{BIN}}'; CONF='{{CONF}}'; PID='{{PID}}'; FG='{{FG}}'; UNIT='{{UNIT}}'; SYSV='{{SYSV}}'
+BIN='{{BIN}}'; CONF='{{CONF}}'; PID='{{PID}}'; FG='{{FG}}'; UNIT='{{UNIT}}'; SYSV='{{SYSV}}'; SRC='{{SRC}}'
 export DIR FILE VERSION BIN CONF
+# 에이전트를 다시 띄울 때는 원래 PATH 로 띄운다.
+OLDPATH=$PATH
+PATH=$PATH:/usr/sbin:/sbin:/usr/local/bin:/opt/freeware/bin
 cd "$DIR" || exit 1
 echo $$ > run/pid
 trap 'rm -rf "$DIR/run"' 0
@@ -45,9 +48,15 @@ fi
 [ -s "$FILE" ] || fail DOWNLOAD
 S=`wc -c < "$FILE" | tr -d ' '`
 if [ -n '{{SIZE}}' ] && [ "$S" != '{{SIZE}}' ]; then echo "size $S, expected {{SIZE}}"; fail DOWNLOAD; fi
-if [ -n '{{SHA256}}' ] && command -v sha256sum >/dev/null 2>&1; then
-	H=`sha256sum "$FILE" | cut -d' ' -f1`
-	[ "$H" = '{{SHA256}}' ] || { echo "sha256 mismatch"; fail DOWNLOAD; }
+if [ -n '{{SHA256}}' ]; then
+	H=
+	if command -v sha256sum >/dev/null 2>&1; then
+		H=`sha256sum "$FILE" | cut -d' ' -f1`
+	elif command -v openssl >/dev/null 2>&1; then
+		H=`openssl dgst -sha256 "$FILE" 2>/dev/null | sed 's/.*= *//'`
+	fi
+	# 계산할 명령이 없으면(빈 값) 크기만 확인한 것으로 넘어간다.
+	[ -z "$H" ] || [ "$H" = '{{SHA256}}' ] || { echo "sha256 mismatch"; fail DOWNLOAD; }
 fi
 
 # ── 설치 ({{INSTALLER}}) ──
@@ -76,7 +85,16 @@ restart() {
 			kill -9 "$PID" $K
 		fi
 	elif [ "`id -u`" = 0 ] && [ -n "$SYSV" ]; then
-		/etc/init.d/"$SYSV" restart
+		"$SYSV" restart || { "$SYSV" stop; sleep 3; "$SYSV" start; }
+	elif [ "`id -u`" = 0 ] && [ -n "$SRC" ]; then
+		# AIX SRC. 멈춘 것을 확인하고 시작한다.
+		stopsrc -s "$SRC" || return 1
+		N=0
+		while lssrc -s "$SRC" | grep "$PID" >/dev/null; do
+			N=`expr $N + 1`; [ $N -le 30 ] || { echo "old agent did not stop"; return 1; }
+			sleep 1
+		done
+		startsrc -s "$SRC"
 	else
 		kill "$PID" || return 1
 		N=0
@@ -87,6 +105,7 @@ restart() {
 		# -f 로 떠 있던 에이전트는 보통 띄워 준 쪽(감시 프로그램)이 다시 띄운다. 잠시 기다린 뒤 직접도 띄워 본다.
 		# 이미 떠 있으면 포트가 겹쳐 그냥 끝나므로 결과를 보지 않는다. 떴는지는 화면이 버전으로 확인한다.
 		[ "$FG" = 1 ] && sleep 10
+		PATH=$OLDPATH
 		if [ -n "$CONF" ]; then "$BIN" -c "$CONF"; else "$BIN"; fi || [ "$FG" = 1 ]
 	fi
 }

@@ -59,7 +59,7 @@ class Rules {
 	public const STEPS = [1 => '사전 확인', 2 => '시작', 3 => '내려받기', 4 => '설치', 5 => '재기동', 6 => '버전 확인'];
 
 	/** 파일 이름에 허용하는 글자. 이름이 셸 명령에 들어가므로 이 밖의 글자가 있는 파일은 목록에서 뺀다. */
-	private const FILE_PATTERN = '/^[A-Za-z0-9_][A-Za-z0-9._+~-]*$/';
+	private const FILE_PATTERN = '/^[A-Za-z0-9_][A-Za-z0-9._+~-]*$/D';
 
 	// ── OS ──────────────────────────────────────────────────────────────────
 
@@ -155,6 +155,58 @@ class Rules {
 		}
 
 		return ['files' => $files, 'warning' => $warning];
+	}
+
+	/** 파일 이름 끝 => 파일 앞부분의 표시 [위치, 바이트]. 올릴 수 있는 종류이기도 하다. bff 는 표시가 여러 가지라 보지 않는다. */
+	private const UPLOAD_TYPES = [
+		'.tar.gz' => [0, "\x1f\x8b"], '.tgz' => [0, "\x1f\x8b"], '.tar.z' => [0, "\x1f\x9d"], '.tar' => [257, 'ustar'],
+		'.rpm' => [0, "\xed\xab\xee\xdb"], '.deb' => [0, '!<arch>'], '.bff' => null,
+		'.msi' => [0, "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"], '.zip' => [0, "PK\x03\x04"]
+	];
+
+	private static function uploadType(string $name): ?string {
+		foreach (array_keys(self::UPLOAD_TYPES) as $type) {
+			if (str_ends_with(strtolower($name), $type)) {
+				return $type;
+			}
+		}
+
+		return null;
+	}
+
+	/** 이 이름의 파일을 올릴 수 없는 이유. 올릴 수 있으면 null. 웹으로 열리는 폴더라 실행될 수 있는 이름은 받지 않는다. */
+	public static function uploadNameProblem(string $name, array $conf): ?string {
+		if (!preg_match(self::FILE_PATTERN, $name) || strlen($name) > 200) {
+			return '파일 이름에 빈칸, 한글, 괄호 등은 쓸 수 없습니다. 내려받은 원래 이름 그대로 올리세요';
+		}
+
+		if (self::uploadType($name) === null) {
+			return '올릴 수 있는 파일은 '.implode(', ', array_keys(self::UPLOAD_TYPES)).' 입니다';
+		}
+
+		if (preg_match('/\.(php\d?|phtml|phar|pht|phps|cgi|pl|py|sh|asp|aspx|jsp|html?)\./i', $name)) {
+			return '이름에 .php 처럼 웹 서버가 실행할 수 있는 확장자가 들어 있습니다';
+		}
+
+		if (self::fileOs($name, $conf) === null) {
+			return '이름만으로 어느 OS 의 파일인지 알 수 없습니다. 이름에 linux, aix, windows 중 하나를 넣으세요';
+		}
+
+		return preg_match('/\d+\.\d+\.\d+/', $name)
+			? null
+			: '이름에 버전이 없습니다. 7.0.26 처럼 버전을 넣으세요. 패치가 끝났는지 이 버전으로 확인합니다';
+	}
+
+	/** 파일 내용이 이름과 맞는지. 확장자만 바뀌었거나 오류 페이지를 저장한 파일을 걸러 낸다. 문제가 없으면 null. */
+	public static function uploadContentProblem(string $name, string $path): ?string {
+		$type = self::uploadType($name);
+		$mark = self::UPLOAD_TYPES[$type] ?? null;
+
+		if ($mark === null || @file_get_contents($path, false, null, $mark[0], strlen($mark[1])) === $mark[1]) {
+			return null;
+		}
+
+		return '내용이 '.$type.' 파일이 아닙니다. 파일을 다시 내려받아 올리세요';
 	}
 
 	private static function baseName(string $value): string {
@@ -290,6 +342,18 @@ class Rules {
 		));
 	}
 
+	/**
+	 * 우리 스크립트의 한글 주석을 뺀다 (#! 는 남긴다). AIX 의 셸은 서버 언어가 EUC-KR 이면 UTF-8 한글을 잘못 읽을 수 있다.
+	 */
+	private static function stripComments(string $script): string {
+		return implode("\n", preg_grep('/^\s*#(?!!)/', explode("\n", $script), PREG_GREP_INVERT));
+	}
+
+	/** 윈도우 명령의 길이 제한 때문에 스크립트를 줄여서 보낸다. */
+	private static function pack(string $script): string {
+		return base64_encode(gzencode(str_replace("\n", "\r\n", $script)."\r\n", 9));
+	}
+
 	/** PowerShell 스크립트를 cmd.exe 가 실행할 한 줄로. 큰따옴표가 있으면 깨지므로 거부한다. */
 	private static function powershell(string $script): string {
 		$script = implode('; ', self::codeLines($script));
@@ -310,7 +374,7 @@ class Rules {
 	public static function surveyCommand(string $os, array $conf): string {
 		return $os === 'windows'
 			? self::powershell(self::script('survey_windows.ps1'))
-			: self::render('survey_unix.sh', ['CHECK_SUDO' => $conf['check_sudo'] ? 1 : 0]);
+			: self::stripComments(self::render('survey_unix.sh', ['CHECK_SUDO' => $conf['check_sudo'] ? 1 : 0]));
 	}
 
 	/** 대상 서버에서 패치 파일 주소에 접속되는지 보는 명령. patch_url 이 없으면 null. */
@@ -328,7 +392,7 @@ class Rules {
 
 		return $os === 'windows'
 			? self::powershell(self::render('check_url_windows.ps1', $values))
-			: self::render('check_url_unix.sh', $values);
+			: self::stripComments(self::render('check_url_unix.sh', $values));
 	}
 
 	/** 작업 폴더. 관리자가 아니면 설정값 대신 에이전트 설치 폴더 안에 만든다. */
@@ -369,34 +433,49 @@ class Rules {
 			'RESTART_BY' => $by_script ? 'script' : 'auto'
 		];
 
-		foreach (['BIN', 'CONF', 'PID', 'FG', 'UNIT', 'SYSV'] as $key) {
+		foreach (['BIN', 'CONF', 'PID', 'FG', 'UNIT', 'SYSV', 'SRC', 'CMD'] as $key) {
 			$values[$key] = $survey[$key] ?? '';
 		}
 
 		if ($windows) {
-			$upgrade = self::render($names[0], $values, ['INSTALL' => $body,
-				'RESTART' => match (true) {
-					$by_script => '# 설치 스크립트가 재기동까지 한다',
-					$restart === '' => 'Restart-Service -Name $SERVICE -Force -ErrorAction Stop',
-					default => self::script($restart)
-				}
+			$upgrade = self::render($names[0], $values, [
+				'RESTART' => $by_script ? '# 설치 스크립트가 재기동까지 한다' : self::script($restart !== '' ? $restart : 'restart_windows.ps1')
 			]);
-			$lines = array_map(static fn($line) => "'".str_replace("'", "''", $line)."'", self::codeLines($upgrade));
+			// 설치 스크립트는 따로 실행되므로 변수를 앞에 적어 준다.
+			$head = "\$ErrorActionPreference = 'Stop'\n";
 
-			return ['names' => $names, 'script' => $upgrade,
-				'command' => self::powershell(self::render('launch_windows.ps1', $values, ['UPGRADE' => implode(',', $lines)]))
+			foreach (['DIR', 'FILE', 'BIN', 'CONF', 'VERSION'] as $key) {
+				$head .= '$'.$key." = '".str_replace("'", "''", (string) $values[$key])."'\n";
+			}
+
+			return ['names' => $names, 'script' => $upgrade."\n\n# ══ install.ps1 ══\n".$head.$body,
+				'command' => self::powershell(self::render('launch_windows.ps1',
+					['UPGRADE' => self::pack($upgrade), 'INSTALL' => self::pack($head.$body)] + $values
+				))
 			];
 		}
 
-		$command = self::render('launch_unix.sh', $values, [
+		$blocks = [
 			'UPGRADE' => self::render($names[0], $values),
 			'INSTALL' => $body,
 			'RESTART' => $restart === '' || $by_script
 				? ''
 				: "cat > restart.sh <<'AU_EOF_RESTART'\n".self::script($restart)."\nAU_EOF_RESTART"
-		]);
+		];
+		$script = self::render('launch_unix.sh', $values, $blocks);
+		$blocks['UPGRADE'] = self::stripComments($blocks['UPGRADE']);
 
-		return ['names' => $names, 'script' => $command, 'command' => $command];
+		// 스크립트 안에 여러 줄 글(<<)이 있으면 # 줄이 주석이 아닐 수 있어 그대로 둔다.
+		if (!str_contains($body, '<<')) {
+			$blocks['INSTALL'] = self::stripComments($body);
+		}
+
+		// launch_unix.sh 자체의 주석만 뺀다. 다른 스크립트를 넣은 뒤에 빼면 그 안의 줄까지 지운다.
+		$command = strtr(self::stripComments(self::render('launch_unix.sh', $values,
+			['UPGRADE' => "\x01U", 'INSTALL' => "\x01I", 'RESTART' => "\x01R"]
+		)), ["\x01U" => $blocks['UPGRADE'], "\x01I" => $blocks['INSTALL'], "\x01R" => $blocks['RESTART']]);
+
+		return ['names' => $names, 'script' => $script, 'command' => $command];
 	}
 
 	/** 진행 상태와 로그 끝부분을 읽는 명령. */
@@ -447,14 +526,16 @@ class Rules {
 			return $manual(self::FAIL_PERM, $user.'. 관리자가 아님');
 		}
 
+		$service = ($m['UNIT'] ?? '') !== '' ? $m['UNIT'] : ($m['SRC'] ?? '');
+
 		if (!$package && ($m['BIN'] ?? '') !== '' && ($m['WRITE'] ?? '') === '1') {
 			// systemd 서비스면 systemctl 을 못 쓰므로, 종료됐을 때 systemd 가 다시 띄워 주는 설정이어야 한다.
-			if (($m['UNIT'] ?? '') === ''
+			if ($service === ''
 					|| in_array($m['RESPAWN'] ?? '', ['always', 'on-failure', 'on-abnormal', 'on-abort'], true)) {
 				return ['route' => self::ROUTE_OWNER, 'reason' => $user.'. 설치 폴더에 쓸 수 있어 관리자 권한 없이 가능'] + $result;
 			}
 
-			$why = '파일은 바꿀 수 있지만 서비스 '.$m['UNIT'].' 를 재시작할 권한이 없음';
+			$why = '파일은 바꿀 수 있지만 서비스 '.$service.' 를 재시작할 권한이 없음';
 		}
 		else {
 			$why = $package ? '패키지('.$m['PKG'].')로 설치되어 관리자 권한이 필요함' : '설치 폴더에 쓸 권한이 없음';

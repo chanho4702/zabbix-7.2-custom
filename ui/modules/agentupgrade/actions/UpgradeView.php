@@ -47,21 +47,9 @@ class UpgradeView extends CController {
 			}
 		}
 
-		$files = [];
-
-		foreach ($list['files'] as $name => $file) {
-			$files[] = ['name' => (string) $name, 'os' => $file['os'],
-				'package' => Rules::isPackage((string) $name, $conf),
-				'auto' => array_map(static fn($os) => Rules::installScript($os, (string) $name, $conf),
-					['linux' => 'linux', 'aix' => 'aix', 'windows' => 'windows']
-				),
-				'version' => Rules::targetVersion((string) $name, $conf)
-			];
-		}
-
 		$tokens = [];
 
-		foreach (['enqueue', 'plan', 'register', 'work', 'status', 'stop', 'history'] as $action) {
+		foreach (['enqueue', 'plan', 'register', 'upload', 'files', 'work', 'status', 'stop', 'history'] as $action) {
 			$tokens[$action] = CCsrfTokenHelper::get('agentupgrade.'.$action);
 		}
 
@@ -77,7 +65,9 @@ class UpgradeView extends CController {
 				'loaded' => $table_ok,
 				'target' => (string) $conf['target_version'],
 				'targets' => array_values($targets),
-				'files' => $files,
+				'files' => $service->files(),
+				'patch_dir' => (string) $conf['patch_dir'],
+				'upload_problem' => $service->uploads()->problem(),
 				'defaults' => (object) $defaults,
 				'plans' => (object) ($table_ok ? $service->groupPlans() : []),
 				'installers' => Scripts::all(),

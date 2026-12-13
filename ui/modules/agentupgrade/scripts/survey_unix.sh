@@ -1,5 +1,7 @@
 # 조사 (리눅스, AIX). 서버의 에이전트가 어떻게 설치되어 있고 패치할 수 있는지 본다. 아무것도 바꾸지 않는다.
 # 결과는 AU_이름=값 줄로 출력한다. 에이전트 Timeout(기본 3초) 안에 끝나야 한다.
+# 에이전트를 부팅 때 띄우면 PATH 가 짧다. AIX 의 curl, sudo 는 보통 /opt/freeware/bin 에 있다.
+PATH=$PATH:/usr/sbin:/sbin:/usr/local/bin:/opt/freeware/bin
 U=`id -u`
 echo "AU_USER=`id -un 2>/dev/null || echo $U`"
 echo "AU_UID=$U"
@@ -19,6 +21,8 @@ echo "AU_PID=$M"
 
 B=`readlink /proc/$M/exe 2>/dev/null | sed 's/ (deleted)$//'`
 [ -n "$B" ] || B=`echo "$L" | cut -d' ' -f1 | sed 's/:$//'`
+# 경로 없이 실행했으면 PATH 에서 찾는다 (/proc 로 알 수 없는 AIX).
+case "$B" in /*) ;; ?*) B=`command -v "$B" 2>/dev/null` ;; esac
 echo "AU_BIN=$B"
 set -- $L
 C=; F=0
@@ -31,6 +35,8 @@ while [ $# -gt 0 ]; do
 	shift
 done
 echo "AU_CONF=$C"
+# AIX: inittab 에 respawn 으로 등록돼 있으면 종료했을 때 init 이 다시 띄운다.
+if [ -n "$B" ] && command -v lsitab >/dev/null 2>&1 && lsitab -a 2>/dev/null | grep ':respawn:' | grep -F "$B" >/dev/null; then F=1; fi
 echo "AU_FG=$F"
 
 # 설치 폴더에 쓸 수 있으면 root 가 아니어도 파일을 바꿀 수 있다
@@ -53,9 +59,12 @@ if [ -n "$S" ]; then
 fi
 echo "AU_UNIT=$S"
 [ -z "$S" ] || echo "AU_RESPAWN=`systemctl show -p Restart "$S.service" 2>/dev/null | cut -d= -f2`"
-for f in zabbix-agent zabbix_agentd zabbix-agentd; do
+# AIX 의 서비스 관리(SRC)로 떠 있는지. lssrc 줄: 이름 그룹 PID active
+command -v lssrc >/dev/null 2>&1 && echo "AU_SRC=`lssrc -a 2>/dev/null | awk -v p="$M" '$NF == "active" && $(NF-1) == p {print $1}' | head -n 1`"
+for f in /etc/init.d/zabbix-agent /etc/init.d/zabbix_agentd /etc/init.d/zabbix-agentd \
+		/etc/rc.d/init.d/zabbix-agent /etc/rc.d/init.d/zabbix_agentd /etc/rc.d/init.d/zabbix-agentd; do
 	# 지금 떠 있는 에이전트와 다른 프로그램을 띄우는 스크립트면 쓰지 않는다.
-	[ -x /etc/init.d/$f ] && { [ -n "$P" ] || grep -F "$B" /etc/init.d/$f >/dev/null 2>&1; } && { echo "AU_SYSV=$f"; break; }
+	[ -x $f ] && { [ -n "$P" ] || grep -F "$B" $f >/dev/null 2>&1; } && { echo "AU_SYSV=$f"; break; }
 done
 
 T=none
