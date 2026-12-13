@@ -1,0 +1,22 @@
+{
+	"manifest_version": 2.0,
+	"id": "agentupgrade",
+	"name": "에이전트 업그레이드",
+	"namespace": "AgentUpgrade",
+	"version": "1.0.0",
+	"author": "DMove",
+	"description": "OS 별로 고른 패치 파일로 Zabbix 에이전트를 일괄 업그레이드한다. 전용 표 agent_upgrade 하나만 쓴다.",
+	"actions": {
+		"agentupgrade.view": {"class": "UpgradeView", "view": "agentupgrade.view", "layout": "layout.htmlpage"},
+		"agentupgrade.board": {"class": "UpgradeBoard", "view": "agentupgrade.view", "layout": "layout.htmlpage"},
+		"agentupgrade.enqueue": {"class": "UpgradeEnqueue", "layout": "layout.json"},
+		"agentupgrade.plan": {"class": "UpgradePlan", "layout": "layout.json"},
+		"agentupgrade.register": {"class": "UpgradeRegister", "layout": "layout.json"},
+		"agentupgrade.work": {"class": "UpgradeWork", "layout": "layout.json"},
+		"agentupgrade.status": {"class": "UpgradeStatus", "layout": "layout.json"},
+		"agentupgrade.stop": {"class": "UpgradeStop", "layout": "layout.json"},
+		"agentupgrade.history": {"class": "UpgradeHistory", "layout": "layout.json"},
+		"agentupgrade.export": {"class": "UpgradeExport", "layout": "layout.csv"},
+		"agentupgrade.log": {"class": "UpgradeLog", "layout": "layout.csv"}
+	}
+}

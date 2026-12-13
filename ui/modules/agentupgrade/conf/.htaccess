@@ -1,0 +1,2 @@
+# 이 폴더가 웹으로 열려도 스크립트 내용을 내보내지 않는다 (Apache).
+Require all denied
